@@ -23,6 +23,7 @@ var login = require('./router/login')
 var knowlege = require('./router/knowlege')
 var keep = require('./router/keep')
 var upload = require('./router/upload')
+var career = require('./router/career')
 
 // route combination
 var banquet = require('./router/banquet/index')
@@ -68,6 +69,7 @@ app.use('/api', finance)
 app.use('/api', login)
 app.use('/api', knowlege)
 app.use('/api', upload)
+app.use('/api', career)
 
 global.forUseRouter(banquet, app)
 global.forUseRouter(topic, app)

@@ -1,4 +1,9 @@
 {
+  "scripts": {
+    "start": "node index.js",
+    "db:career": "node scripts/createCareerGrowthTables.js",
+    "check": "node --check index.js && node --check router/career.js"
+  },
   "dependencies": {
     "@supabase/supabase-js": "^2.104.1",
     "bcryptjs": "^3.0.3",

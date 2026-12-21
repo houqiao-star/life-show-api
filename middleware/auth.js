@@ -9,7 +9,7 @@ function getBearerToken (req) {
 }
 
 function isPublicAuthRoute (req) {
-  return req.path === '/login' || req.path === '/register' || req.path === '/auth/login'
+  return req.path === '/login' || req.path === '/register' || req.path === '/auth/login' || req.path === '/device/progress/report'
 }
 
 async function authenticate (req, res, next) {
