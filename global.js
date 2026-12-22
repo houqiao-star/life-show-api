@@ -153,7 +153,25 @@ var sqlList = (name) => `select * from ${name} limit ?,?`
 // sql delete
 var sqlDelete = (name, id) => `delete from ${name} where id = ${id}`
 
+// A transaction must stay on one pg client, including when using a transaction pooler.
+async function withTransaction (work) {
+  const client = await pool.connect()
+  let discard = false
+  try {
+    await client.query('BEGIN')
+    const result = await work(client)
+    await client.query('COMMIT')
+    return result
+  } catch (error) {
+    try { await client.query('ROLLBACK') } catch (_) { discard = true }
+    throw error
+  } finally {
+    client.release(discard)
+  }
+}
+
 module.exports = {
+  withTransaction,
   connection,
   resJson,
   forUseRouter,

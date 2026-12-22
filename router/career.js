@@ -141,6 +141,35 @@ function hashToken (token) {
   return crypto.createHash('sha256').update(token).digest('hex')
 }
 
+function envList (name) {
+  return String(process.env[name] || '')
+    .split(',')
+    .map(item => item.trim().toLowerCase())
+    .filter(Boolean)
+}
+
+function isCareerAdmin (user) {
+  if (!user) return false
+  const metadata = user.app_metadata || {}
+  const roles = Array.isArray(metadata.roles) ? metadata.roles : []
+  if (metadata.role === 'admin' || roles.includes('admin')) return true
+
+  const adminIds = envList('CAREER_ADMIN_USER_IDS')
+  const adminEmails = envList('CAREER_ADMIN_EMAILS')
+  return adminIds.includes(String(user.id || '').toLowerCase()) ||
+    adminEmails.includes(String(user.email || '').toLowerCase())
+}
+
+function publicCareerUser (user) {
+  return {
+    id: user.id,
+    email: user.email || null,
+    phone: user.phone || null,
+    createdAt: user.created_at || user.createdAt || null,
+    lastSignInAt: user.last_sign_in_at || user.lastSignInAt || null
+  }
+}
+
 async function ensureProfile (connection, userId) {
   await query(connection, 'insert into career_profiles (user_id) values (?) on conflict (user_id) do nothing returning user_id', [userId])
   const rows = await query(connection, 'select * from career_profiles where user_id = ?', [userId])
@@ -317,6 +346,58 @@ router.get('/career/dashboard', async function (req, res) {
   try {
     await evaluateBadges(connection, req.user.id)
     return success(res, await buildDashboard(connection, req.user.id))
+  } catch (error) {
+    return failure(res, error)
+  } finally {
+    connection.end()
+  }
+})
+
+router.get('/career/users', async function (req, res) {
+  const connection = global.connection()
+  try {
+    const canViewAll = isCareerAdmin(req.user)
+    const requestedPage = Math.max(1, parseInt(req.query.current || '1', 10) || 1)
+    const requestedSize = Math.max(1, parseInt(req.query.pageSize || req.query.size || '20', 10) || 20)
+    const pageSize = Math.min(50, requestedSize)
+    const keyword = String(req.query.keyword || '').trim()
+    let users
+    let total
+
+    if (canViewAll) {
+      const params = []
+      let where = ''
+      if (keyword) {
+        where = " where coalesce(email, '') ilike ? or coalesce(phone, '') ilike ?"
+        params.push('%' + keyword + '%', '%' + keyword + '%')
+      }
+      const countRows = await query(connection, 'select count(*) as total from auth.users' + where, params)
+      total = Number(countRows[0] && countRows[0].total) || 0
+      users = await query(connection,
+        'select id, email, phone, created_at, last_sign_in_at from auth.users' + where + ' order by created_at desc limit ? offset ?',
+        params.concat([pageSize, (requestedPage - 1) * pageSize])
+      )
+    } else {
+      users = [publicCareerUser(req.user)]
+      total = 1
+    }
+
+    const records = []
+    for (const user of users) {
+      records.push({
+        user: publicCareerUser(user),
+        dashboard: await buildDashboard(connection, user.id)
+      })
+    }
+
+    return success(res, {
+      canViewAll,
+      currentUserId: req.user.id,
+      records,
+      total,
+      current: canViewAll ? requestedPage : 1,
+      pageSize: canViewAll ? pageSize : 1
+    })
   } catch (error) {
     return failure(res, error)
   } finally {

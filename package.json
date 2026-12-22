@@ -2,7 +2,9 @@
   "scripts": {
     "start": "node index.js",
     "db:career": "node scripts/createCareerGrowthTables.js",
-    "check": "node --check index.js && node --check router/career.js"
+    "db:weight": "node scripts/createWeightHonors.js",
+    "test:weight": "node --test tests/weightHonors.test.js",
+    "check": "node --check index.js && node --check router/career.js && node --check router/keep/slimming.js && node --check router/keep/weightHonors.js"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.104.1",
@@ -14,5 +16,8 @@
     "os": "^0.1.2",
     "pg": "^8.16.3",
     "undici": "^5.28.5"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.4"
   }
 }

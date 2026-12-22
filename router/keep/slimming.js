@@ -13,17 +13,54 @@ function fail (res, err) {
   return res.status(500).json({ code: 500, success: false, message: '健康数据服务暂时不可用' })
 }
 
-function healthRecordFromRow (row) {
-  if (!row) return null
-  try {
-    var record = typeof row.content === 'string' ? JSON.parse(row.content) : row.content
-    if (!record || record.kind !== 'health-body-record-v1') return null
-    delete record.kind
-    return record
-  } catch (error) {
-    return null
+const {
+  validRecord, healthRecordFromRow, syncHonors, claimReward, canViewWeightProgress, listProgress
+} = require('./weightHonors')
+
+function accountOperation (work) {
+  return async function (req, res) {
+    const id = req.user.id
+    res.set('Cache-Control', 'no-store')
+    try {
+      const result = await global.withTransaction(async client => {
+        // Serialize edits, backfills and claims for this account across API instances.
+        await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', ['weight:' + id])
+        return work(client, id, req)
+      })
+      return res.json({ code: 200, success: true, message: 'success', ...result })
+    } catch (error) {
+      if ([400, 403].includes(error.status)) {
+        return res.status(error.status).json({ code: error.status, success: false, message: error.message })
+      }
+      return fail(res, error)
+    }
   }
 }
+
+app.get('/slimming/honors', accountOperation(async (client, id, req) => ({
+  data: { ...await syncHonors(client, id), canViewAll: canViewWeightProgress(req.user) }
+})))
+
+app.post('/slimming/honors/claim', accountOperation(async (client, id, req) => {
+  const { summary, alreadyClaimed } = await claimReward(client, id, req.body && req.body.badgeKey)
+  return {
+    data: { ...summary, canViewAll: canViewWeightProgress(req.user), alreadyClaimed },
+    message: alreadyClaimed ? '该奖励已领取' : '奖励已领取'
+  }
+}))
+
+app.get('/slimming/honors/users', async (req, res) => {
+  res.set('Cache-Control', 'no-store')
+  if (!canViewWeightProgress(req.user)) {
+    return res.status(403).json({ code: 403, success: false, message: '仅管理员可查看其他用户的减重进度' })
+  }
+  try {
+    const data = await global.withTransaction(client => listProgress(client, req.query))
+    return res.json({ code: 200, success: true, data })
+  } catch (error) {
+    return fail(res, error)
+  }
+})
 
 // 当前 App 的身体记录。继续使用 slimming 表，避免额外建表。
 app.get('/slimming/health/list', function (req, res) {
@@ -31,7 +68,7 @@ app.get('/slimming/health/list', function (req, res) {
   var current = positiveInt(req.query.current, 1)
   var size = positiveInt(req.query.size, 200, 500)
   var offset = (current - 1) * size
-  var sql = 'select * from slimming where user_id = ? and name LIKE ? order by "beginDate" asc, "endDate" asc limit ? offset ?'
+  var sql = 'select * from slimming where user_id = ? and name LIKE ? order by "beginDate" asc, "endDate" asc, id asc limit ? offset ?'
 
   connection.query(sql, [req.user.id, 'health:%', size, offset], function (err, rows) {
     if (err) {
@@ -52,63 +89,38 @@ app.get('/slimming/health/list', function (req, res) {
   })
 })
 
-app.post('/slimming/health/save', function (req, res) {
-  var connection = global.connection()
-  var body = req.body || {}
-  var record = body.record || body
-  var weight = Number(record.weight)
-  var height = Number(body.height || record.height)
+app.post('/slimming/health/save', accountOperation(async (client, id, req) => {
+  const body = req.body || {}
+  const record = body.record || body
+  const weight = Number(record.weight)
+  const height = Number(body.height || record.height) || null
+  if (!validRecord(record)) throw Object.assign(new Error('请检查体重、日期和时间'), { status: 400 })
 
-  if (!record.id || !record.date || !record.time || !weight) {
-    connection.end()
-    return res.status(400).json({ code: 400, success: false, message: '健康记录参数不完整' })
+  const name = 'health:' + record.id
+  const content = JSON.stringify({ ...record, kind: 'health-body-record-v1', weight, height })
+  const values = [content, record.date, record.time, weight, height, name, id]
+  // Backdated imports and edits can replace the baseline of a legacy history.
+  await syncHonors(client, id)
+  const updated = await client.query(
+    `update slimming set content = $1, "beginDate" = $2, "endDate" = $3, weight = $4, info = $5
+     where name = $6 and user_id = $7 returning id`, values)
+  const editing = updated.rows.length > 0
+  if (!editing) {
+    await client.query(
+      `insert into slimming (content, "beginDate", "endDate", weight, info, name, user_id, weekend)
+       values ($1,$2,$3,$4,$5,$6,$7,null)`, values)
   }
+  const honors = await syncHonors(client, id)
+  return { code: editing ? 200 : 201, data: record, honors, message: '已同步' }
+}))
 
-  var name = 'health:' + String(record.id)
-  var content = JSON.stringify(Object.assign({ kind: 'health-body-record-v1' }, record, {
-    weight: weight,
-    height: height || null
-  }))
-  var values = [content, record.date, record.time, weight, height || null, null]
-
-  connection.query('select id from slimming where user_id = ? and name = ? limit 1', [req.user.id, name], function (findErr, rows) {
-    if (findErr) {
-      connection.end()
-      return fail(res, findErr)
-    }
-
-    if (rows && rows.length) {
-      var updateSql = 'update slimming set content = ?, "beginDate" = ?, "endDate" = ?, weight = ?, info = ?, weekend = ? where id = ? and user_id = ?'
-      connection.query(updateSql, values.concat([rows[0].id, req.user.id]), function (updateErr) {
-        connection.end()
-        if (updateErr) return fail(res, updateErr)
-        return res.json({ code: 200, success: true, message: '已同步', data: record })
-      })
-      return
-    }
-
-    var insertSql = 'insert into slimming (id, name, content, "beginDate", "endDate", weight, info, weekend, user_id) values(0,?,?,?,?,?,?,?,?)'
-    connection.query(insertSql, [name].concat(values, [req.user.id]), function (insertErr) {
-      connection.end()
-      if (insertErr) return fail(res, insertErr)
-      return res.json({ code: 201, success: true, message: '已同步', data: record })
-    })
-  })
-})
-
-app.post('/slimming/health/delete', function (req, res) {
-  var connection = global.connection()
-  var recordId = req.body && req.body.id
-  if (!recordId) {
-    connection.end()
-    return res.status(400).json({ code: 400, success: false, message: '缺少记录 ID' })
-  }
-  connection.query('delete from slimming where name = ? and user_id = ?', ['health:' + recordId, req.user.id], function (err, data) {
-    connection.end()
-    if (err) return fail(res, err)
-    return res.json({ code: 200, success: true, message: '已删除', data: data })
-  })
-})
+app.post('/slimming/health/delete', accountOperation(async (client, id, req) => {
+  const recordId = req.body && req.body.id
+  if (!recordId) throw Object.assign(new Error('缺少记录 ID'), { status: 400 })
+  await syncHonors(client, id)
+  const deleted = await client.query('delete from slimming where name = $1 and user_id = $2', ['health:' + recordId, id])
+  return { data: { affectedRows: deleted.rowCount }, honors: await syncHonors(client, id), message: '已删除' }
+}))
 
 // 兼容 life-show-pc 原有的减脂计划接口。
 app.get('/slimming/list', function (req, res) {

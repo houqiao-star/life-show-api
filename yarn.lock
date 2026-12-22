@@ -2,6 +2,11 @@
 # yarn lockfile v1
 
 
+"@electric-sql/pglite@0.6.4":
+  version "0.6.4"
+  resolved "https://registry.npmjs.org/@electric-sql/pglite/-/pglite-0.6.4.tgz"
+  integrity sha512-iRuBmkwJ0/vjJ9YQDJC1kk5s1eZI+hiNE9bvLXF7FaO0nvLyYc31l4sek+oDmBkBYz8rJp/XK6gg3SnTdNs0vQ==
+
 "@fastify/busboy@^2.0.0":
   "integrity" "sha512-vBZP4NlzfOlerQTnba4aqZoMhE/a9HY7HRqoOPaETQcSQuWEIyZMHGfVu6w9wGtGK5fED5qRs2DteVCjOH60sA=="
   "resolved" "https://registry.npmmirror.com/@fastify/busboy/-/busboy-2.1.1.tgz"
