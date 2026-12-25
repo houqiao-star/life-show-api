@@ -70,6 +70,7 @@ app.use('/api', login)
 app.use('/api', knowlege)
 app.use('/api', upload)
 app.use('/api', career)
+app.get('/api/miniapps', require('./router/miniapps'))
 
 global.forUseRouter(banquet, app)
 global.forUseRouter(topic, app)
